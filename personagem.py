@@ -5,6 +5,14 @@ import math
 import re
 
 from cores import *
+from config_jogo import ESCALA_ENTIDADES
+
+
+# =========================================================
+# TAMANHO DO PERSONAGEM PRINCIPAL
+# =========================================================
+# O valor vem do arquivo config_jogo.py (ESCALA_ENTIDADES).
+ESCALA_JOGADOR = ESCALA_ENTIDADES
 
 
 # =========================================================
@@ -65,7 +73,8 @@ class Personagem:
         self.velocidade_movimento = 5
         self.andando = False
 
-        self.colisao = pygame.Rect(self.x, self.y, 50, 50)
+        lado_colisao = max(8, round(50 * ESCALA_JOGADOR))
+        self.colisao = pygame.Rect(self.x, self.y, lado_colisao, lado_colisao)
 
         # Sprites direcionais do jogador
         self.nome_sprite = nome_sprite
@@ -104,6 +113,14 @@ class Personagem:
             for arquivo in arquivos[:max(1, quantidade_sprites)]:
                 caminho = self._resolver_caminho_sprite(arquivo)
                 imagem = pygame.image.load(caminho).convert_alpha()
+                if ESCALA_JOGADOR != 1:
+                    imagem = pygame.transform.scale(
+                        imagem,
+                        (
+                            max(1, round(imagem.get_width() * ESCALA_JOGADOR)),
+                            max(1, round(imagem.get_height() * ESCALA_JOGADOR)),
+                        ),
+                    )
                 imagens.append(imagem)
 
             self.sprites_parados[direcao] = imagens[0]
@@ -372,23 +389,26 @@ class Personagem:
     ):
         self.andando = False
 
+        # A velocidade acompanha a escala do personagem.
+        velocidade = self.velocidade_movimento * ESCALA_JOGADOR
+
         movimento_x = 0
         movimento_y = 0
 
         # Movimento horizontal: somente A e D.
         if teclas[pygame.K_a]:
-            movimento_x = -self.velocidade_movimento
+            movimento_x = -velocidade
             self.direcao = "esquerda"
         elif teclas[pygame.K_d]:
-            movimento_x = self.velocidade_movimento
+            movimento_x = velocidade
             self.direcao = "direita"
 
         # Movimento vertical: somente W e S.
         if teclas[pygame.K_w]:
-            movimento_y = -self.velocidade_movimento
+            movimento_y = -velocidade
             self.direcao = "cima"
         elif teclas[pygame.K_s]:
-            movimento_y = self.velocidade_movimento
+            movimento_y = velocidade
             self.direcao = "baixo"
 
         # Movimento horizontal e colisões.
@@ -904,7 +924,7 @@ class Inimigo:
             if quadros:
                 self.sprite_atual = quadros[0]
 
-    def desenhar(self, tela, camera_x, camera_y):
+    def desenhar(self, tela, camera_x, camera_y, rotulo=True):
         if self.derrotado:
             return
 
@@ -939,14 +959,20 @@ class Inimigo:
                 border_radius=7
             )
 
+        if rotulo:
+            self.desenhar_rotulo(
+                tela,
+                pos_x + self.largura_sprite // 2,
+                pos_y - 2
+            )
+
+    def desenhar_rotulo(self, tela, centro_x, base_y):
+        """Desenha o nome acima do inimigo (centro_x, base_y em pixels da tela)."""
         fonte = pygame.font.Font(None, 20)
         nome = fonte.render(self.nome, True, Branco)
 
         fundo = nome.get_rect(
-            midbottom=(
-                pos_x + self.largura_sprite // 2,
-                pos_y - 2
-            )
+            midbottom=(round(centro_x), round(base_y))
         )
 
         fundo.inflate_ip(8, 4)
@@ -1152,9 +1178,19 @@ class Batalha:
 
         sprite_inimigo = getattr(self.inimigo, "sprite_atual", None)
         if sprite_inimigo is not None:
+            fator = 1 / ESCALA_ENTIDADES
+            sprite_inimigo = pygame.transform.scale(
+                sprite_inimigo,
+                (round(sprite_inimigo.get_width() * fator), round(sprite_inimigo.get_height() * fator)),
+            )
             tela.blit(sprite_inimigo, (largura // 2 - 20, 145))
         sprite_jogador = getattr(self.jogador, "sprite_atual", None)
         if sprite_jogador is not None:
+            fator = 1 / ESCALA_ENTIDADES
+            sprite_jogador = pygame.transform.scale(
+                sprite_jogador,
+                (round(sprite_jogador.get_width() * fator), round(sprite_jogador.get_height() * fator)),
+            )
             tela.blit(sprite_jogador, (90, 225))
 
         painel_jogador = pygame.Rect(25, 285, 300, 88)
