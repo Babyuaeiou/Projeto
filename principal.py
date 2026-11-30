@@ -13,6 +13,8 @@ from inventario import Inventario
 from item import catalogo
 from npc import NPC
 from gerenciador_inimigos import GerenciadorInimigos
+from mapa_tiled import MapaTiled
+from config_jogo import ESCALA_ENTIDADES, ZOOM_CAMERA
 
 
 # =========================================================
@@ -25,6 +27,11 @@ LARGURA_TELA = 800
 ALTURA_TELA = 600
 
 tela = pygame.display.set_mode((LARGURA_TELA, ALTURA_TELA))
+
+# Área do mundo que a câmera enxerga (menor que a tela quando há zoom).
+VISAO_LARGURA = max(1, round(LARGURA_TELA / ZOOM_CAMERA))
+VISAO_ALTURA = max(1, round(ALTURA_TELA / ZOOM_CAMERA))
+superficie_mundo = pygame.Surface((VISAO_LARGURA, VISAO_ALTURA))
 pygame.display.set_caption("Hunt Bird")
 
 relogio = pygame.time.Clock()
@@ -38,11 +45,12 @@ criar_banco()
 # MAPA
 # =========================================================
 
-mapa_largura = 2400
-mapa_altura = 1800
+mapa_tiled = MapaTiled()
+mapa_largura = mapa_tiled.largura
+mapa_altura = mapa_tiled.altura
 mapa_atual = "mapa_inicial"
 
-objetos_colisao = []
+objetos_colisao = mapa_tiled.colisoes.copy()
 
 
 # =========================================================
@@ -85,6 +93,18 @@ else:
 
 inventario.sincronizar_do_personagem(jogador)
 
+jogador.colisao.topleft = (
+    round(jogador.x),
+    round(jogador.y)
+)
+
+if not mapa_tiled.posicao_valida(jogador.colisao):
+    jogador.x, jogador.y = mapa_tiled.posicao_inicial
+    jogador.colisao.topleft = (
+        round(jogador.x),
+        round(jogador.y)
+    )
+
 
 # =========================================================
 # INIMIGOS
@@ -96,11 +116,60 @@ inimigos = []
 # NPCs
 # =========================================================
 
+# Tamanho dos NPCs (vem do config_jogo.py).
+TAMANHO_NPC = round(64 * ESCALA_ENTIDADES)
+COLISAO_NPC = round(40 * ESCALA_ENTIDADES)
+
+
+def posicao_livre_para_npc(alvo_x, alvo_y):
+    """
+    Devolve o (x, y) do sprite do NPC com os pés o mais perto possível de
+    (alvo_x, alvo_y) sem bater em nada. Se o ponto exato estiver bloqueado
+    pela colisão, usa o lugar livre mais próximo (ao lado).
+    """
+    import math
+
+    for raio in range(0, 161, 2):
+        passos = 1 if raio == 0 else max(8, raio // 2)
+        for i in range(passos):
+            angulo = 2 * math.pi * i / passos
+            pe_x = alvo_x + math.cos(angulo) * raio
+            pe_y = alvo_y + math.sin(angulo) * raio
+            x = pe_x - TAMANHO_NPC / 2
+            y = pe_y - TAMANHO_NPC
+            caixa = pygame.Rect(
+                round(x + (TAMANHO_NPC - COLISAO_NPC) / 2),
+                round(y + TAMANHO_NPC - COLISAO_NPC),
+                COLISAO_NPC,
+                COLISAO_NPC,
+            )
+            if (
+                caixa.left >= 0
+                and caixa.top >= 0
+                and caixa.right <= mapa_largura
+                and caixa.bottom <= mapa_altura
+                and caixa.collidelist(objetos_colisao) == -1
+                and not caixa.colliderect(jogador.colisao)
+            ):
+                return x, y
+    return alvo_x - TAMANHO_NPC / 2, alvo_y - TAMANHO_NPC
+
+
+# Onde cada NPC fica (posição dos PÉS, em coordenadas do jogo).
+# Vendedor: dentro da barraca verde da vila (se a colisão não deixar, ele
+# fica no lugar livre mais próximo, ao lado dela).
+# Morador: em frente à porta da casa de telhado azul.
+POSICAO_VENDEDOR = (761, 770)
+POSICAO_MORADOR = (289, 826)
+
+_x_morador, _y_morador = posicao_livre_para_npc(*POSICAO_MORADOR)
+_x_vendedor, _y_vendedor = posicao_livre_para_npc(*POSICAO_VENDEDOR)
+
 npcs = [
     NPC(
         nome="Morador",
-        x=300,
-        y=300,
+        x=_x_morador,
+        y=_y_morador,
         dialogos=[
             "Que bom encontrar alguém por aqui!",
             "Tenho visto lobos rondando a estrada.",
@@ -109,16 +178,14 @@ npcs = [
         ],
         sprite=None,
         tem_loja=False,
-        pode_andar=True,
-        velocidade=35,
-        distancia_maxima=100,
+        pode_andar=False,
         cor=VerdePrimavera
     ),
 
     NPC(
         nome="Vendedor",
-        x=450,
-        y=300,
+        x=_x_vendedor,
+        y=_y_vendedor,
         dialogos=[
             "Bem-vindo à minha loja!",
             "Tenho poções e equipamentos para vender.",
@@ -297,6 +364,12 @@ def desenhar_minimapa():
 
     superficie_minimapa.fill(VerdeMar)
 
+    mapa_tiled.desenhar(
+        superficie_minimapa,
+        origem_x,
+        origem_y
+    )
+
     # Desenha os inimigos nessa superfície.
     for inimigo in inimigos:
         if getattr(inimigo, "derrotado", False):
@@ -351,29 +424,97 @@ def desenhar_minimapa():
 # =========================================================
 
 def desenhar_mundo(camera_x, camera_y):
-    tela.fill(VerdeMar)
+    superficie_mundo.fill(VerdeMar)
+
+    mapa_tiled.desenhar_chao(
+        superficie_mundo,
+        camera_x,
+        camera_y
+    )
+
+    renderizaveis = []
+
+    for objeto in mapa_tiled.objetos:
+        renderizaveis.append((objeto["y"], 0, "mapa", objeto))
 
     for inimigo in inimigos:
         if not getattr(inimigo, "derrotado", False):
-            inimigo.desenhar(
-                tela,
+            renderizaveis.append((
+                inimigo.y + inimigo.altura_sprite,
+                1,
+                "inimigo",
+                inimigo
+            ))
+
+    for npc in npcs:
+        renderizaveis.append((
+            npc.y + npc.altura_sprite,
+            1,
+            "npc",
+            npc
+        ))
+
+    renderizaveis.append((
+        jogador.y + jogador.sprite_atual.get_height(),
+        1,
+        "jogador",
+        jogador
+    ))
+
+    for _, _, tipo, entidade in sorted(
+        renderizaveis,
+        key=lambda item: (item[0], item[1])
+    ):
+        if tipo == "mapa":
+            mapa_tiled.desenhar_objeto(
+                superficie_mundo,
+                entidade,
+                camera_x,
+                camera_y
+            )
+        elif tipo == "inimigo":
+            entidade.desenhar(
+                superficie_mundo,
+                camera_x,
+                camera_y,
+                rotulo=False
+            )
+        elif tipo == "npc":
+            entidade.desenhar(
+                superficie_mundo,
+                camera_x,
+                camera_y,
+                jogador,
+                rotulo=False
+            )
+        else:
+            entidade.desenhar(
+                superficie_mundo,
                 camera_x,
                 camera_y
             )
 
-    for npc in npcs:
-        npc.desenhar(
-            tela,
-            camera_x,
-            camera_y,
-            jogador
-        )
-
-    jogador.desenhar(
-        tela,
-        camera_x,
-        camera_y
+    # Amplia a área vista pela câmera para preencher a tela (zoom).
+    tela.blit(
+        pygame.transform.scale(
+            superficie_mundo,
+            (LARGURA_TELA, ALTURA_TELA)
+        ),
+        (0, 0)
     )
+
+    # Nomes e dicas ficam na tela, com tamanho normal de letra.
+    for inimigo in inimigos:
+        if getattr(inimigo, "derrotado", False):
+            continue
+        centro_x = (inimigo.x - camera_x + inimigo.largura_sprite / 2) * ZOOM_CAMERA
+        topo_y = (inimigo.y - camera_y) * ZOOM_CAMERA
+        inimigo.desenhar_rotulo(tela, centro_x, topo_y - 2)
+
+    for npc in npcs:
+        centro_x = (npc.x - camera_x + npc.largura_sprite / 2) * ZOOM_CAMERA
+        topo_y = (npc.y - camera_y) * ZOOM_CAMERA
+        npc.desenhar_rotulos(tela, centro_x, topo_y, jogador)
 
     pygame.draw.rect(
         tela,
@@ -569,23 +710,27 @@ def comprar_item():
 # =========================================================
 
 def calcular_camera():
+    centro_x = jogador.x + jogador.sprite_atual.get_width() / 2
+    centro_y = jogador.y + jogador.sprite_atual.get_height() / 2
+
     camera_x = max(
         0,
         min(
-            mapa_largura - LARGURA_TELA,
-            jogador.x - LARGURA_TELA // 2
+            mapa_largura - VISAO_LARGURA,
+            centro_x - VISAO_LARGURA / 2
         )
     )
 
     camera_y = max(
         0,
         min(
-            mapa_altura - ALTURA_TELA,
-            jogador.y - ALTURA_TELA // 2
+            mapa_altura - VISAO_ALTURA,
+            centro_y - VISAO_ALTURA / 2
         )
     )
 
-    return camera_x, camera_y
+    # Posição inteira evita tremidas quando a imagem é ampliada.
+    return round(camera_x), round(camera_y)
 
 
 # =========================================================
@@ -613,8 +758,8 @@ while rodando:
                     dx = jogador.x - batalha.inimigo.x
                     dy = jogador.y - batalha.inimigo.y
                     distancia = max(1.0, (dx * dx + dy * dy) ** 0.5)
-                    jogador.x = max(0, min(mapa_largura - jogador.colisao.width, jogador.x + dx / distancia * 150))
-                    jogador.y = max(0, min(mapa_altura - jogador.colisao.height, jogador.y + dy / distancia * 150))
+                    jogador.x = max(0, min(mapa_largura - jogador.colisao.width, jogador.x + dx / distancia * (150 * ESCALA_ENTIDADES)))
+                    jogador.y = max(0, min(mapa_altura - jogador.colisao.height, jogador.y + dy / distancia * (150 * ESCALA_ENTIDADES)))
                     jogador.colisao.topleft = (round(jogador.x), round(jogador.y))
                     invencibilidade_fuga = 5.0
 
@@ -775,8 +920,8 @@ while rodando:
                 dx = jogador.x - batalha.inimigo.x
                 dy = jogador.y - batalha.inimigo.y
                 distancia = max(1.0, (dx * dx + dy * dy) ** 0.5)
-                jogador.x = max(0, min(mapa_largura - jogador.colisao.width, jogador.x + dx / distancia * 150))
-                jogador.y = max(0, min(mapa_altura - jogador.colisao.height, jogador.y + dy / distancia * 150))
+                jogador.x = max(0, min(mapa_largura - jogador.colisao.width, jogador.x + dx / distancia * (150 * ESCALA_ENTIDADES)))
+                jogador.y = max(0, min(mapa_altura - jogador.colisao.height, jogador.y + dy / distancia * (150 * ESCALA_ENTIDADES)))
                 jogador.colisao.topleft = (round(jogador.x), round(jogador.y))
                 invencibilidade_fuga = 5.0
 
