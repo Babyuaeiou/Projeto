@@ -1,19 +1,39 @@
+import math
 import random
 import sqlite3
 import time
 from pathlib import Path
 
 from cores import MarromSela, VerdePrimavera, VermelhoTijolo, AzulDodger
+import pygame
+
+from config_jogo import ESCALA_ENTIDADES
 from personagem import Inimigo
 
 CAMINHO_BANCO = Path(__file__).resolve().parent / "jogo.db"
 
+# =========================================================
+# TAMANHO DOS INIMIGOS
+# =========================================================
+# O valor vem do arquivo config_jogo.py (ESCALA_ENTIDADES).
+ESCALA_INIMIGO = ESCALA_ENTIDADES
+TAMANHO_SPRITE_INIMIGO = (round(64 * ESCALA_INIMIGO), round(64 * ESCALA_INIMIGO))
+TAMANHO_COLISAO_INIMIGO = (round(38 * ESCALA_INIMIGO), round(38 * ESCALA_INIMIGO))
+
+# =========================================================
+# ONDE OS INIMIGOS NASCEM (A "BOLA ROXA" DO MAPA)
+# =========================================================
+# Coordenadas do jogo (as mesmas que aparecem em "X:" e "Y:" na tela de
+# coordenadas). Os inimigos nascem e renascem dentro desse círculo.
+PONTO_SPAWN = (691, 820)
+RAIO_SPAWN = 45
+
 DEFINICOES_INIMIGOS = (
     {"id": "gato_esqueleto_01", "nome": "gato esqueleto", "hpmaximo": 1, "dano": 6, "defesa": 2, "x": 760, "y": 520, "xp_recompensa": 180000, "moedas_recompensa": 100000, "cor": MarromSela, "sprite": "gt1.png", "respawn": 75, "raio": 150},
-    {"id": "lobo_sombrio_01", "nome": "Lobo Sombrio", "hpmaximo": 18, "dano": 5, "defesa": 1, "x": 1050, "y": 680, "xp_recompensa": 15, "moedas_recompensa": 8, "cor": VerdePrimavera, "sprite": "gt1.png", "respawn": 65, "raio": 130},
-    {"id": "morcego_fantasma_01", "nome": "Morcego Fantasma", "hpmaximo": 16, "dano": 7, "defesa": 1, "x": 1370, "y": 850, "xp_recompensa": 20, "moedas_recompensa": 12, "cor": AzulDodger, "sprite": "gt1.png", "respawn": 90, "raio": 170},
-    {"id": "goblin_floresta_01", "nome": "Goblin da Floresta", "hpmaximo": 25, "dano": 7, "defesa": 3, "x": 1750, "y": 1120, "xp_recompensa": 25, "moedas_recompensa": 15, "cor": VermelhoTijolo, "sprite": "gt1.png", "respawn": 100, "raio": 180},
-    {"id": "gato_esqueleto_02", "nome": "Gato Esqueleto Errante", "hpmaximo": 28, "dano": 8, "defesa": 3, "x": 2050, "y": 1450, "xp_recompensa": 30, "moedas_recompensa": 18, "cor": MarromSela, "sprite": "gt1.png", "respawn": 110, "raio": 160},
+    {"id": "lobo_sombrio_01", "nome": "gato esqueleto", "hpmaximo": 18, "dano": 5, "defesa": 1, "x": 1050, "y": 680, "xp_recompensa": 15, "moedas_recompensa": 8, "cor": VerdePrimavera, "sprite": "gt1.png", "respawn": 65, "raio": 130},
+    {"id": "morcego_fantasma_01", "nome": "gato esqueleto", "hpmaximo": 16, "dano": 7, "defesa": 1, "x": 1370, "y": 850, "xp_recompensa": 20, "moedas_recompensa": 12, "cor": AzulDodger, "sprite": "gt1.png", "respawn": 90, "raio": 170},
+    {"id": "goblin_floresta_01", "nome": "gato esqueleto", "hpmaximo": 25, "dano": 7, "defesa": 3, "x": 1750, "y": 1120, "xp_recompensa": 25, "moedas_recompensa": 15, "cor": VermelhoTijolo, "sprite": "gt1.png", "respawn": 100, "raio": 180},
+    {"id": "gato_esqueleto_02", "nome": "gato esqueleto", "hpmaximo": 28, "dano": 8, "defesa": 3, "x": 2050, "y": 1450, "xp_recompensa": 30, "moedas_recompensa": 18, "cor": MarromSela, "sprite": "gt1.png", "respawn": 110, "raio": 160},
 )
 
 
@@ -67,10 +87,11 @@ class GerenciadorInimigos:
             chefe=False,
             cor=definicao["cor"],
             sprite=definicao["sprite"],
-            tamanho_sprite=(64, 64),
-            velocidade_movimento=45,
-            distancia_maxima=definicao["raio"],
+            tamanho_sprite=TAMANHO_SPRITE_INIMIGO,
+            velocidade_movimento=45 * ESCALA_INIMIGO,
+            distancia_maxima=definicao["raio"] * ESCALA_INIMIGO,
             pode_andar=True,
+            colisao_tamanho=TAMANHO_COLISAO_INIMIGO,
         )
         inimigo.spawn_id = definicao["id"]
         inimigo.respawn_segundos = definicao["respawn"]
@@ -97,21 +118,49 @@ class GerenciadorInimigos:
         return self.inimigos
 
     def _localizar_posicao(self, x, y, jogador, objetos_colisao, npcs, inimigos):
-        candidatos = [(float(x), float(y))]
-        for _ in range(45):
+        """Escolhe um ponto livre dentro do círculo de spawn (a bola roxa)."""
+        centro_x, centro_y = PONTO_SPAWN
+        largura_spr, altura_spr = TAMANHO_SPRITE_INIMIGO
+        largura_col, altura_col = TAMANHO_COLISAO_INIMIGO
+
+        candidatos = [(centro_x, centro_y)]
+        for _ in range(150):
+            angulo = random.uniform(0, 2 * math.pi)
+            distancia = RAIO_SPAWN * math.sqrt(random.random())
             candidatos.append((
-                max(40, min(self.largura_mapa - 100, float(x) + random.uniform(-140, 140))),
-                max(40, min(self.altura_mapa - 100, float(y) + random.uniform(-140, 140))),
+                centro_x + math.cos(angulo) * distancia,
+                centro_y + math.sin(angulo) * distancia,
             ))
-        for px, py in candidatos:
-            retangulo = __import__("pygame").Rect(round(px + 13), round(py + 26), 38, 38)
-            if retangulo.colliderect(jogador.colisao.inflate(180, 180)):
+
+        folga_jogador = round(180 * ESCALA_INIMIGO)
+        folga_inimigos = round(30 * ESCALA_INIMIGO)
+
+        for cx, cy in candidatos:
+            px = cx - largura_spr / 2
+            py = cy - altura_spr / 2
+            retangulo = pygame.Rect(
+                round(px + (largura_spr - largura_col) / 2),
+                round(py + altura_spr - altura_col),
+                largura_col,
+                altura_col,
+            )
+            if (
+                retangulo.left < 0
+                or retangulo.top < 0
+                or retangulo.right > self.largura_mapa
+                or retangulo.bottom > self.altura_mapa
+            ):
+                continue
+            if retangulo.colliderect(jogador.colisao.inflate(folga_jogador, folga_jogador)):
                 continue
             if any(retangulo.colliderect(obstaculo) for obstaculo in objetos_colisao):
                 continue
             if any(retangulo.colliderect(npc.colisao) for npc in npcs):
                 continue
-            if any(retangulo.colliderect(outro.colisao.inflate(30, 30)) for outro in inimigos):
+            if any(
+                retangulo.colliderect(outro.colisao.inflate(folga_inimigos, folga_inimigos))
+                for outro in inimigos
+            ):
                 continue
             return px, py
         return None
