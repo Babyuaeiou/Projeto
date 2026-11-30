@@ -2,6 +2,7 @@ import os
 import random
 import pygame
 from cores import *
+from config_jogo import ESCALA_ENTIDADES
 
 
 class NPC:
@@ -12,13 +13,19 @@ class NPC:
         y,
         dialogos=None,
         sprite=None,
-        tamanho_sprite=(64, 64),
+        tamanho_sprite=(
+            round(64 * ESCALA_ENTIDADES),
+            round(64 * ESCALA_ENTIDADES),
+        ),
         tem_loja=False,
         velocidade=45,
         distancia_maxima=120,
         pode_andar=True,
         cor=VerdePrimavera,
-        colisao_tamanho=(40, 40),
+        colisao_tamanho=(
+            round(40 * ESCALA_ENTIDADES),
+            round(40 * ESCALA_ENTIDADES),
+        ),
     ):
         self.nome = nome
         self.x = float(x)
@@ -343,7 +350,7 @@ class NPC:
     # DESENHAR NPC
     # -----------------------------------------------------
 
-    def desenhar(self, tela, camera_x=0, camera_y=0, jogador=None):
+    def desenhar(self, tela, camera_x=0, camera_y=0, jogador=None, rotulo=True):
         pos_x = round(self.x - camera_x)
         pos_y = round(self.y - camera_y)
 
@@ -357,28 +364,44 @@ class NPC:
 
             tela.blit(imagem, (pos_x, pos_y))
         else:
+            # Desenho provisório proporcional ao tamanho do sprite.
+            largura = self.largura_sprite
+            altura = self.altura_sprite
+            margem = max(1, round(largura * 0.19))
+            cabeca = max(2, round(largura * 0.19))
+
             pygame.draw.rect(
                 tela,
                 self.cor,
                 (
-                    pos_x + 12,
-                    pos_y + 12,
-                    self.largura_sprite - 24,
-                    self.altura_sprite - 12,
+                    pos_x + margem,
+                    pos_y + margem,
+                    max(2, largura - 2 * margem),
+                    max(2, altura - margem),
                 ),
-                border_radius=6,
+                border_radius=max(1, round(largura * 0.09)),
             )
 
             pygame.draw.circle(
                 tela,
                 AmêndoaClara,
                 (
-                    pos_x + self.largura_sprite // 2,
-                    pos_y + 12,
+                    pos_x + largura // 2,
+                    pos_y + margem,
                 ),
-                12,
+                cabeca,
             )
 
+        if rotulo:
+            self.desenhar_rotulos(
+                tela,
+                pos_x + self.largura_sprite // 2,
+                pos_y,
+                jogador,
+            )
+
+    def desenhar_rotulos(self, tela, centro_x, topo_y, jogador=None):
+        """Nome (e dica de interação) acima do NPC, em pixels da tela."""
         fonte = pygame.font.SysFont(None, 20)
         texto_nome = fonte.render(
             self.nome,
@@ -388,8 +411,8 @@ class NPC:
 
         caixa_nome = texto_nome.get_rect(
             midbottom=(
-                pos_x + self.largura_sprite // 2,
-                pos_y - 3,
+                round(centro_x),
+                round(topo_y) - 3,
             )
         )
         caixa_nome.inflate_ip(8, 4)
@@ -407,7 +430,11 @@ class NPC:
         )
 
         if jogador is not None and self.perto_do_jogador(jogador):
-            self.desenhar_prompt(tela, pos_x, pos_y)
+            self.desenhar_prompt(
+                tela,
+                round(centro_x) - self.largura_sprite // 2,
+                round(topo_y) - 16,
+            )
 
     def desenhar_prompt(self, tela, pos_x, pos_y):
         fonte = pygame.font.SysFont(None, 22)
@@ -447,15 +474,15 @@ class NPC:
     # INTERAÇÃO COM O JOGADOR
     # -----------------------------------------------------
 
-    def perto_do_jogador(self, jogador, distancia_maxima=70):
+    def perto_do_jogador(self, jogador, distancia_maxima=round(100 * ESCALA_ENTIDADES)):
         jogador_rect = getattr(jogador, "colisao", None)
 
         if jogador_rect is None:
             jogador_rect = pygame.Rect(
                 int(getattr(jogador, "x", 0)),
                 int(getattr(jogador, "y", 0)),
-                50,
-                50,
+                round(50 * ESCALA_ENTIDADES),
+                round(50 * ESCALA_ENTIDADES),
             )
 
         centro_npc = pygame.Vector2(self.colisao.center)
